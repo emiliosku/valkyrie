@@ -5,7 +5,9 @@
 > https://valkyrie.143-47-38-215.sslip.io/ (basic auth; the old
 > https://143.47.38.215/valkyrie/ path still works). Data now lives in
 > `data/valkyrie/import` and `data/valkyrie/annotations`. CI deploys the built
-> image by digest with `bin/infra`. The manual steps below are historical.
+> image by digest with `bin/infra`. The first-time setup steps below (up to
+> "Import MoM Media") are historical; the operational sections after them
+> match the current layout.
 
 This service is deployed as an ARM64 container behind the existing OCI Caddy
 proxy. It is reachable at:
@@ -147,16 +149,16 @@ read by the service and streamed only to authenticated review pages.
 Run these commands on the machine with the local Valkyrie import:
 
 ```bash
-KEY="$HOME/src/tests/ssh-key-2026-04-17.key"
+KEY="$HOME/.ssh/oci.key"
 SOURCE="$HOME/.config/Valkyrie/MoM/import/"
-TARGET="ubuntu@143.47.38.215:/home/ubuntu/oci-infra/data/valkyrie-import/"
+DEST=/home/ubuntu/oci-infra/data/valkyrie/import
+TARGET="ubuntu@143.47.38.215:$DEST/"
 
 test -f "$KEY"
 test -d "$SOURCE"
 du -sh "$SOURCE"
 
-ssh -i "$KEY" ubuntu@143.47.38.215 \
-  "mkdir -p /home/ubuntu/oci-infra/data/valkyrie-import && du -sh /home/ubuntu/oci-infra/data"
+ssh -i "$KEY" ubuntu@143.47.38.215 "mkdir -p $DEST && du -sh $DEST"
 
 rsync -a --info=progress2 -e "ssh -i $KEY" "$SOURCE" "$TARGET"
 
@@ -164,7 +166,7 @@ rsync -a --info=progress2 -e "ssh -i $KEY" "$SOURCE" "$TARGET"
 rsync -a --checksum --dry-run -e "ssh -i $KEY" "$SOURCE" "$TARGET"
 
 ssh -i "$KEY" ubuntu@143.47.38.215 \
-  "find /home/ubuntu/oci-infra/data/valkyrie-import -type d -exec chmod 755 {} + && find /home/ubuntu/oci-infra/data/valkyrie-import -type f -exec chmod 644 {} +"
+  "find $DEST -type d -exec chmod 755 {} + && find $DEST -type f -exec chmod 644 {} +"
 ```
 
 Use the same `rsync` command to update the server after importing additional
@@ -173,16 +175,11 @@ that is not present in the local import at the time of synchronization.
 
 ## Back Up Annotation Data
 
-The existing `scripts/backup.sh` backs up PostgreSQL only. Add this after its
-database backup loop so the shared tile decisions are protected:
+`bin/infra backup` (nightly from cron) already archives
+`data/valkyrie/annotations`, the shared tile decisions, because
+`apps/valkyrie/app.conf` lists it in `DATA_DIRS`. Nothing to add.
 
-```bash
-tar -C "${COMPOSE_DIR}/data" -czf \
-  "${BACKUP_DIR}/${TIMESTAMP}/mom-ai-author-data.tar.gz" \
-  mom-ai-author
-```
-
-Do not back up `data/valkyrie-import` through the routine backup job. It can be
+`data/valkyrie/import` is deliberately not backed up. It can be
 re-synchronized from the authorized local import and may be large.
 
 ## Verify
@@ -190,11 +187,11 @@ re-synchronized from the authorized local import and may be large.
 The authenticated external checks are:
 
 ```bash
-curl -sk -u valkyrie:'<password>' \
-  https://143.47.38.215/valkyrie/v1/health
+curl -s -u valkyrie:'<password>' \
+  https://valkyrie.143-47-38-215.sslip.io/v1/health
 
-curl -sk -u valkyrie:'<password>' \
-  https://143.47.38.215/valkyrie/ >/dev/null
+curl -s -u valkyrie:'<password>' \
+  https://valkyrie.143-47-38-215.sslip.io/ >/dev/null
 ```
 
 Expected health response:
@@ -206,8 +203,8 @@ Expected health response:
 Open the protected review tools:
 
 ```text
-https://143.47.38.215/valkyrie/annotator
-https://143.47.38.215/valkyrie/connector
+https://valkyrie.143-47-38-215.sslip.io/annotator
+https://valkyrie.143-47-38-215.sslip.io/connector
 ```
 
 If tile images do not appear, confirm the imported media mount and inspect the
@@ -215,22 +212,22 @@ service logs:
 
 ```bash
 cd /home/ubuntu/oci-infra
-docker compose logs --tail=100 valkyrie-mom-ai-author
-docker compose exec -T valkyrie-mom-ai-author \
+bin/infra logs valkyrie --tail=100
+bin/infra compose valkyrie exec -T valkyrie-mom-ai-author \
   node -e "fetch('http://localhost:3000/v1/tiles?packs=MoMBase').then(r => r.json()).then(x => console.log(x.tiles.length))"
 ```
 
 ## Manual Redeploy
 
 Normally, a successful push to `master` runs the workflow and deploys the image
-by immutable digest. To restart the current tag manually:
+by immutable digest. By hand, on the server:
 
 ```bash
 cd /home/ubuntu/oci-infra
-docker compose pull valkyrie-mom-ai-author
-docker compose up -d --force-recreate --no-deps valkyrie-mom-ai-author
-docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+bin/infra deploy valkyrie valkyrie-mom-ai-author=sha256:<digest>  # pin a digest
+bin/infra deploy valkyrie                                         # or pull :latest
+bin/infra rollback valkyrie                                       # previous digest
 ```
 
-The CI deployment is preferred because it pulls the image by digest and avoids
-a transient stale `latest` response from GHCR.
+`infra deploy` waits for the healthcheck and rolls back automatically if the
+new container does not become healthy.
