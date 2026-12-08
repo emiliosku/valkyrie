@@ -1,5 +1,12 @@
 # OCI Deployment
 
+> **Current setup (2026-12):** this service is the `valkyrie` app of
+> `emiliosku/oci-infra` (`apps/valkyrie/`), served at
+> https://valkyrie.143-47-38-215.sslip.io/ (basic auth; the old
+> https://143.47.38.215/valkyrie/ path still works). Data now lives in
+> `data/valkyrie/import` and `data/valkyrie/annotations`. CI deploys the built
+> image by digest with `bin/infra`. The manual steps below are historical.
+
 This service is deployed as an ARM64 container behind the existing OCI Caddy
 proxy. It is reachable at:
 

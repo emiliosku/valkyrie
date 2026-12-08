@@ -72,49 +72,13 @@ jobs:
         if: steps.push.outputs.digest != ''
         run: echo "digest=${{ steps.push.outputs.digest }}" >> "$GITHUB_OUTPUT"
 
+  # Deploys the built image by digest through the restricted ci-deploy key
+  # (see emiliosku/oci-infra README; this is its `valkyrie` app).
   deploy:
     needs: [build]
-    runs-on: ubuntu-latest
     if: (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feature/mom-ai-author') && github.event_name != 'pull_request'
-    steps:
-      - name: SSH into server, pull by digest, restart, verify
-        uses: appleboy/ssh-action@v1
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_KEY }}
-          command_timeout: 5m
-          script: |
-            set -euo pipefail
-            cd /home/ubuntu/oci-infra
-            OWNER="${{ github.repository_owner }}"
-            DIGEST="${{ needs.build.outputs.digest }}"
-            SVC="valkyrie-mom-ai-author"
-
-            if [ -z "$DIGEST" ]; then
-              echo "::error::missing digest; build job did not export one"
-              exit 1
-            fi
-
-            echo "Pulling ${SVC}@${DIGEST}"
-            docker pull --platform linux/arm64 "ghcr.io/${OWNER}/${SVC}@${DIGEST}"
-            docker tag "ghcr.io/${OWNER}/${SVC}@${DIGEST}" "ghcr.io/${OWNER}/${SVC}:latest"
-
-            docker compose up -d --force-recreate --no-deps "${SVC}"
-            docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile 2>/dev/null || true
-
-            # Verify directly inside the service so Caddy Basic Auth
-            # credentials never need to be exposed to GitHub Actions.
-            for i in 1 2 3 4 5 6 7 8 9 10; do
-              HEALTH=$(docker compose exec -T "${SVC}" node -e \
-                "fetch('http://localhost:3000/v1/health').then(r => r.text()).then(console.log).catch(() => process.exit(1))" \
-                2>/dev/null || true)
-              if echo "$HEALTH" | grep -q '"mom-ai-author"'; then
-                echo "OK: ${SVC} is healthy"
-                exit 0
-              fi
-              echo "  try ${i}: waiting..."
-              sleep 5
-            done
-            echo "::error::${SVC} did not become healthy within 50s"
-            exit 1
+    uses: emiliosku/oci-infra/.github/workflows/deploy.yml@main
+    with:
+      app: valkyrie
+      images: valkyrie-mom-ai-author=${{ needs.build.outputs.digest }}
+    secrets: inherit
