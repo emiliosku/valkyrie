@@ -77,8 +77,12 @@ jobs:
   deploy:
     needs: [build]
     if: (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feature/mom-ai-author') && github.event_name != 'pull_request'
+    permissions: { contents: read, actions: read }
     uses: emiliosku/oci-infra/.github/workflows/deploy.yml@main
     with:
       app: valkyrie
       images: valkyrie-mom-ai-author=${{ needs.build.outputs.digest }}
-    secrets: inherit
+    secrets:
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_USER: ${{ secrets.SSH_USER }}
+      SSH_KEY: ${{ secrets.SSH_KEY }}
