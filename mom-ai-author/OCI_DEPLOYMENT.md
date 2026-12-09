@@ -190,8 +190,9 @@ The authenticated external checks are:
 curl -s -u valkyrie:'<password>' \
   https://valkyrie.143-47-38-215.sslip.io/v1/health
 
-curl -s -u valkyrie:'<password>' \
-  https://valkyrie.143-47-38-215.sslip.io/ >/dev/null
+# -f: fail on 401 (wrong password) or 5xx instead of exiting 0.
+curl -sf -u valkyrie:'<password>' -o /dev/null -w '%{http_code}\n' \
+  https://valkyrie.143-47-38-215.sslip.io/
 ```
 
 Expected health response:
