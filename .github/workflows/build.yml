@@ -10,6 +10,8 @@ on:
       - '.github/workflows/build.yml'
   pull_request:
     branches: [master, feature/mom-ai-author]
+    # closed: remove the PR's reports from the build hub (only hub-cleanup runs).
+    types: [opened, synchronize, reopened, closed]
     paths:
       - 'mom-ai-author/**'
       - 'unity/Assets/StreamingAssets/content/MoM/**'
@@ -22,6 +24,7 @@ env:
 jobs:
   validate:
     name: Test
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -34,9 +37,21 @@ jobs:
       - name: Install dependencies
         working-directory: mom-ai-author
         run: npm ci --no-audit --no-fund
-      - name: Run tests
+      - name: Run tests (+ text/JUnit reports with coverage)
         working-directory: mom-ai-author
-        run: npm test
+        run: |
+          mkdir -p reports
+          node --test --experimental-test-coverage \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=spec --test-reporter-destination=reports/tests.txt \
+            --test-reporter=junit --test-reporter-destination=reports/junit.xml \
+            src/*.test.js
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mom-ai-author-tests
+          path: mom-ai-author/reports/
 
   build:
     needs: [validate]
@@ -86,3 +101,19 @@ jobs:
       SSH_HOST: ${{ secrets.SSH_HOST }}
       SSH_USER: ${{ secrets.SSH_USER }}
       SSH_KEY: ${{ secrets.SSH_KEY }}
+
+  # Test reports to the build hub (emiliosku/oci-infra hub-publish.yml).
+  # The hub's "main" channel for valkyrie is feature/mom-ai-author (apps/valkyrie/app.conf
+  # BRANCH), so master pushes are not published.
+  hub:
+    needs: [validate]
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/feature/mom-ai-author'
+    permissions: { contents: read, id-token: write, actions: read }
+    uses: emiliosku/oci-infra/.github/workflows/hub-publish.yml@main
+    with:
+      reports-artifacts: mom-ai-author-tests
+
+  hub-cleanup:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+    permissions: { id-token: write }
+    uses: emiliosku/oci-infra/.github/workflows/hub-pr-closed.yml@main
